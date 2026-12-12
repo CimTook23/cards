@@ -22,6 +22,15 @@ const FILTERS = {
   cool: "saturate(.9) hue-rotate(12deg) brightness(1.04)", fade: "contrast(.82) brightness(1.1) saturate(.75)",
   vivid: "saturate(1.55) contrast(1.08)", vintage: "sepia(.5) contrast(.9) brightness(1.06) saturate(.85)",
 };
+const THEMES = {
+  lavender: { label: "Lavender", base: "#e6e0ff", a: "#c6b6ff", b: "#ffc9e8", c: "#b9e2ff" },
+  snow: { label: "Snow", base: "#b3caf1", a: "#e8f0ff", b: "#9fb9ec", c: "#dfe9ff" },
+  sunset: { label: "Sunset", base: "#ffd0a8", a: "#ff8fb1", b: "#ffcf6e", c: "#ff9a6b" },
+  mint: { label: "Mint", base: "#d4f5e6", a: "#a8e6cf", b: "#b8d8ff", c: "#f0ffc2" },
+  midnight: { label: "Midnight", base: "#0d0b1a", a: "#5b2bd6", b: "#e0407a", c: "#ff8a3d", dark: true },
+  noir: { label: "Noir", base: "#111114", a: "#2a2a35", b: "#3a3046", c: "#1d2a3a", dark: true },
+};
+const EFFECTS = { none: ["None", "&#8212;"], sparkles: ["Sparkles", "&#10022;"], confetti: ["Confetti", "&#127881;"], snow: ["Snow", "&#10052;"], hearts: ["Hearts", "&#9829;"], bubbles: ["Bubbles", "&#9711;"] };
 const FILTER_NAMES = { none: "Original", bw: "B&W", warm: "Warm", cool: "Cool", fade: "Fade", vivid: "Vivid", vintage: "Vintage" };
 const ICON = {
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
@@ -43,6 +52,8 @@ const ICON = {
   alignC: '<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>',
   alignR: '<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 000 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 004-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
+  fx: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24">${ICON[name]}</svg>`;
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -54,6 +65,67 @@ const fontCss = (name) => { const f = FONTS.find((x) => x[0] === name) || FONTS[
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /* =========================================================
+   Theme backdrop + falling effects
+   ========================================================= */
+function applyTheme(key) {
+  const t = THEMES[key] || THEMES.lavender, b = $("backdrop");
+  b.style.setProperty("--th-base", t.base);
+  b.style.setProperty("--th-a", t.a); b.style.setProperty("--th-b", t.b); b.style.setProperty("--th-c", t.c);
+  document.body.dataset.dark = t.dark ? "1" : "";
+  document.querySelector('meta[name="theme-color"]').content = t.base;
+}
+const FX = (() => {
+  const cv = $("fx"), ctx = cv.getContext("2d");
+  let type = "none", parts = [], raf = 0, last = 0, dpr = 1;
+  const COLORS = ["#ff5a36", "#f4c430", "#2f6bff", "#2f9e6e", "#e05aa8", "#7b5cff", "#ffffff"];
+  const size = () => { dpr = Math.min(2, devicePixelRatio || 1); cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; };
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  function spawn(initial) {
+    const W = innerWidth, H = innerHeight;
+    const p = { x: rnd(0, W), y: initial ? rnd(-H, H) : rnd(-60, -10), r: 0, vr: rnd(-2, 2), t: rnd(0, 6.28) };
+    if (type === "snow") Object.assign(p, { s: rnd(1.5, 4.5), vy: rnd(20, 55), vx: rnd(-10, 10), a: rnd(.5, .95) });
+    if (type === "confetti") Object.assign(p, { s: rnd(5, 9), vy: rnd(50, 110), vx: rnd(-20, 20), c: COLORS[(Math.random() * 6) | 0], a: 1 });
+    if (type === "hearts") Object.assign(p, { s: rnd(12, 24), vy: rnd(-45, -20), vx: rnd(-8, 8), c: ["#ff5a7a", "#ff8fb1", "#e8364f", "#ffffff"][(Math.random() * 4) | 0], a: rnd(.6, .95), y: initial ? rnd(0, H * 2) : H + rnd(10, 60) });
+    if (type === "bubbles") Object.assign(p, { s: rnd(6, 22), vy: rnd(-40, -15), vx: rnd(-6, 6), a: rnd(.35, .7), y: initial ? rnd(0, H * 2) : H + rnd(10, 60) });
+    if (type === "sparkles") Object.assign(p, { s: rnd(5, 12), vy: rnd(4, 14), vx: rnd(-4, 4), a: 0, y: rnd(0, H), life: rnd(0, 1), speed: rnd(.25, .6) });
+    return p;
+  }
+  const COUNT = { snow: 90, confetti: 60, hearts: 26, bubbles: 30, sparkles: 40 };
+  function star(x, y, s) { ctx.beginPath(); for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4, r = i % 2 ? s * .28 : s; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } ctx.closePath(); ctx.fill(); }
+  function heart(x, y, s) { ctx.beginPath(); ctx.moveTo(x, y + s * .3); ctx.bezierCurveTo(x, y, x - s * .5, y, x - s * .5, y + s * .3); ctx.bezierCurveTo(x - s * .5, y + s * .6, x, y + s * .8, x, y + s); ctx.bezierCurveTo(x, y + s * .8, x + s * .5, y + s * .6, x + s * .5, y + s * .3); ctx.bezierCurveTo(x + s * .5, y, x, y, x, y + s * .3); ctx.fill(); }
+  function frame(now) {
+    const dt = Math.min(.05, (now - last) / 1000 || 0); last = now;
+    const W = innerWidth, H = innerHeight;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      p.t += dt; p.x += (p.vx + Math.sin(p.t * 1.3) * 12) * dt; p.y += p.vy * dt; p.r += p.vr * dt;
+      ctx.globalAlpha = p.a;
+      if (type === "snow") { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, 7); ctx.fill(); }
+      else if (type === "confetti") { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.scale(1, Math.cos(p.t * 4)); ctx.fillStyle = p.c; ctx.fillRect(-p.s / 2, -p.s * .35, p.s, p.s * .7); ctx.restore(); }
+      else if (type === "hearts") { ctx.fillStyle = p.c; heart(p.x, p.y, p.s); }
+      else if (type === "bubbles") { ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, p.s, 0, 7); ctx.stroke(); ctx.fillStyle = "rgba(255,255,255,.18)"; ctx.fill(); }
+      else if (type === "sparkles") { p.life += dt * p.speed; p.a = Math.max(0, Math.sin(p.life * Math.PI)); ctx.fillStyle = "#fff"; ctx.shadowColor = "rgba(255,255,255,.9)"; ctx.shadowBlur = 8; star(p.x, p.y, p.s * (0.6 + p.a * 0.4)); ctx.shadowBlur = 0; if (p.life >= 1) parts[i] = spawn(true); }
+      if (p.y > H + 40 || p.y < -H - 80) parts[i] = spawn(false);
+    }
+    ctx.globalAlpha = 1;
+    raf = requestAnimationFrame(frame);
+  }
+  function set(t) {
+    if (t === type) return;
+    type = t; cancelAnimationFrame(raf);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    if (t === "none" || reduced || !COUNT[t]) { parts = []; return; }
+    size();
+    const n = Math.round(COUNT[t] * Math.min(1.4, Math.max(.5, (innerWidth * innerHeight) / (1200 * 800))));
+    parts = Array.from({ length: n }, () => spawn(true));
+    last = performance.now(); raf = requestAnimationFrame(frame);
+  }
+  addEventListener("resize", () => { if (type !== "none") size(); });
+  return { set };
+})();
+
+/* =========================================================
    Card model
    ========================================================= */
 function textEl(t, o = {}) {
@@ -61,7 +133,7 @@ function textEl(t, o = {}) {
 }
 function newCard(format) {
   return {
-    id: uid(), v: 2, f: format, updated: Date.now(), from: "", friends: [],
+    id: uid(), v: 2, f: format, updated: Date.now(), from: "", friends: [], theme: "lavender", fx: "sparkles",
     front: { bg: "linear-gradient(160deg,#ffd9cf,#ffe9b8)", els: [
       textEl("Goodbye\nfor now", { y: 44, font: "Playfair Display", fs: format === "story" ? 15 : 13, wt: 800 }),
       textEl("tap to edit", { y: 64, font: "Caveat", fs: 6, c: "#76767d" }),
@@ -75,9 +147,9 @@ function newCard(format) {
 function upgrade(d) {
   if (d.v === 2) return d;
   const els = (d.els || []).map((e) => Object.assign(textEl(e.t), { x: e.x, y: e.y, font: e.font, fs: e.fs, c: e.c, a: e.a }));
-  return { v: 2, f: d.f || "portrait", from: d.from || "", front: { bg: d.bg || "#fff", els }, back: { bg: d.bg || "#fff", els: d.from ? [textEl("from " + d.from, { fs: 8 })] : [] } };
+  return { v: 2, theme: "lavender", fx: "sparkles", f: d.f || "portrait", from: d.from || "", front: { bg: d.bg || "#fff", els }, back: { bg: d.bg || "#fff", els: d.from ? [textEl("from " + d.from, { fs: 8 })] : [] } };
 }
-const shareable = (c) => ({ v: 2, f: c.f, from: c.from || "", front: c.front, back: c.back });
+const shareable = (c) => ({ v: 2, f: c.f, from: c.from || "", theme: c.theme || "lavender", fx: c.fx || "none", front: c.front, back: c.back });
 
 /* =========================================================
    Drafts in IndexedDB (photos are too big for localStorage)
@@ -188,6 +260,7 @@ function mark(key) {
 function restore(snap) {
   const o = JSON.parse(snap);
   S.card = o.card; S.side = o.side; S.sel = null; S.editingId = null;
+  applyTheme(S.card.theme); FX.set(S.card.fx || "none");
   renderAll(); save();
 }
 function undo() { if (!S.undo.length) return; stopEditing(); S.redo.push(JSON.stringify({ card: S.card, side: S.side })); restore(S.undo.pop()); S.lastMark = { key: null, t: 0 }; updateUndoButtons(); }
@@ -235,6 +308,8 @@ function renderSideToggle() {
 function openEditor(card) {
   S.card = card; S.side = "front"; S.sel = null; S.editingId = null; S.undo = []; S.redo = [];
   show($("start"), false); show($("viewer"), false); show($("editor"), true);
+  card.theme = card.theme || "lavender"; card.fx = card.fx || "none";
+  applyTheme(card.theme); FX.set(card.fx); S.panel = null;
   renderDock();
   renderAll();
   updateUndoButtons();
@@ -515,15 +590,16 @@ function update(patch, key) {
    Dock + inspector
    ========================================================= */
 function renderDock() {
-  $("dock").innerHTML = `
-    <button class="tool" data-t="text">${icon("text")}Text</button>
-    <button class="tool" data-t="photo">${icon("photo")}Photo</button>
-    <button class="tool" data-t="bg">${icon("bg")}Background</button>`;
+  const tool = (t, ic, label) => `<button class="tool" data-t="${t}"><span class="ico">${icon(ic)}</span>${label}</button>`;
+  $("dock").innerHTML = tool("text", "text", "Text") + tool("photo", "photo", "Photo") + tool("bg", "bg", "Card color") + tool("theme", "theme", "Theme") + tool("fx", "fx", "Effect");
   $("dock").onclick = (ev) => {
     const b = ev.target.closest(".tool"); if (!b) return;
-    if (b.dataset.t === "text") addText();
-    if (b.dataset.t === "photo") pickPhoto();
-    if (b.dataset.t === "bg") { stopEditing(); select(null); }
+    const t = b.dataset.t;
+    if (t === "text") return addText();
+    if (t === "photo") return pickPhoto();
+    stopEditing();
+    S.panel = t === "bg" ? null : t;
+    S.sel = null; markSelected(); renderInspector();
   };
 }
 
@@ -531,10 +607,14 @@ function renderInspector() {
   const e = S.sel && findEl(S.sel);
   const box = $("inspector");
   let html;
-  if (!e) html = bgPanel();
+  if (e) S.panel = null;
+  if (!e && S.panel === "theme") html = themePanel();
+  else if (!e && S.panel === "fx") html = fxPanel();
+  else if (!e) html = bgPanel();
   else if (e.type === "text") html = textPanel(e);
   else html = photoPanel(e);
   box.innerHTML = `<div class="insp-body">${html}</div>`;
+  $("dock").querySelectorAll(".tool").forEach((b) => b.setAttribute("aria-pressed", !e && (b.dataset.t === (S.panel || "bg"))));
   wireInspector(box, e);
 }
 
@@ -550,6 +630,14 @@ function bgPanel() {
   return `<div class="insp-title">${S.side === "front" ? "Front" : "Back"} background</div>
     <div class="group">${swatchRow(BG_COLORS, sideData().bg, "bg")}</div>
     <p class="hint">Tap anything on the card to change it. Tap text twice to type. Drag the corner dot to resize and the top dot to rotate. On a phone you can pinch with two fingers.</p>`;
+}
+function themePanel() {
+  return `<div class="insp-title">Theme</div><p class="hint">The backdrop your friends see behind the card.</p>
+    <div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button class="theme-opt" data-theme="${k}" aria-pressed="${S.card.theme === k}"><span style="background:radial-gradient(circle at 20% 20%, ${t.a}, transparent 60%), radial-gradient(circle at 80% 30%, ${t.b}, transparent 60%), radial-gradient(circle at 50% 90%, ${t.c}, transparent 60%), ${t.base}"></span>${t.label}</button>`).join("")}</div>`;
+}
+function fxPanel() {
+  return `<div class="insp-title">Effect</div><p class="hint">Falls over the card when it opens.</p>
+    <div class="fx-opts">${Object.entries(EFFECTS).map(([k, [label, glyph]]) => `<button class="fx-opt" data-fx="${k}" aria-pressed="${S.card.fx === k}"><b>${glyph}</b>${label}</button>`).join("")}</div>`;
 }
 function textPanel(e) {
   return `<div class="insp-title">Text<button class="btn sm" data-act="edit">Edit text</button></div>
@@ -601,6 +689,8 @@ function wireInspector(box, e) {
     const t = ev.target.closest("button"); if (!t) return;
     const d = t.dataset;
     if (d.bg !== undefined) { mark(); sideData().bg = d.bg; cardEl.style.background = d.bg; save(); return refreshPressed(box, "bg", d.bg); }
+    if (d.theme) { mark(); S.card.theme = d.theme; applyTheme(d.theme); save(); return refreshPressed(box, "theme", d.theme); }
+    if (d.fx) { mark(); S.card.fx = d.fx; FX.set(d.fx); save(); return refreshPressed(box, "fx", d.fx); }
     if (!e) return;
     if (d.font) { update({ font: d.font }); return refreshPressed(box, "font", d.font); }
     if (d.color) { update({ c: d.color }); return refreshPressed(box, "color", d.color); }
@@ -942,7 +1032,9 @@ const flipper = $("flipper");
 let V = null;
 function openViewer(card, who, fromEditor) {
   V = { card, who: who || {}, flipped: false, fromEditor, turned: false };
+  applyTheme(card.theme || "lavender"); FX.set(card.fx || "none");
   show($("viewer"), true);
+  if (fromEditor) show($("editor"), false);
   show($("vClose"), !!fromEditor);
   show($("vMake"), !fromEditor);
   $("vKicker").textContent = card.from ? `From ${card.from}` : "You got a card";
@@ -985,7 +1077,7 @@ function turn() {
 flipper.addEventListener("click", turn);
 $("vTurn").onclick = turn;
 $("vSave").onclick = () => saveImages(V.card, "card");
-$("vClose").onclick = () => { show($("viewer"), false); V = null; };
+$("vClose").onclick = () => { show($("viewer"), false); show($("editor"), true); V = null; layoutEditor(); renderSideToggle(); if (S.card) { applyTheme(S.card.theme); FX.set(S.card.fx || "none"); } };
 // lean toward the pointer, up to 10deg, like the portfolio cards
 flipper.addEventListener("pointermove", (ev) => {
   if (!V || ev.pointerType !== "mouse" || isTurning()) return;
@@ -1021,6 +1113,7 @@ function confetti() {
 async function showStart() {
   S.card = null;
   show($("editor"), false); show($("viewer"), false); show($("start"), true);
+  applyTheme("lavender"); FX.set("sparkles");
   const drafts = (await DB.all()).sort((a, b) => b.updated - a.updated);
   show($("draftsWrap"), drafts.length > 0);
   const host = $("drafts");
