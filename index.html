@@ -668,6 +668,8 @@
     }
     showStart();
   }
+  // pasting a card link into a tab that already has the site open only changes the hash
+  addEventListener("hashchange", () => { if (/[#&]c=/.test(location.hash)) location.reload(); });
   boot();
 })();
 </script>
